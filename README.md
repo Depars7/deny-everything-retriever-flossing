@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/u-bryanphan-deny-everything-the-golden-retriever-sofa-a1738a9f/Depars7/deny-everything-retriever-flossing/rank.svg)](https://make.fun/bounty/u-bryanphan-deny-everything-the-golden-retriever-sofa-a1738a9f/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=u-bryanphan-deny-everything-the-golden-retriever-sofa-a1738a9f)
 [![reward](https://make.fun/badge/u-bryanphan-deny-everything-the-golden-retriever-sofa-a1738a9f/Depars7/deny-everything-retriever-flossing/reward.svg)](https://make.fun/bounty/u-bryanphan-deny-everything-the-golden-retriever-sofa-a1738a9f?utm_source=github&utm_medium=readme&utm_campaign=u-bryanphan-deny-everything-the-golden-retriever-sofa-a1738a9f)
 
-A guilty golden retriever on the sofa, caught mid-floss with the evidence still hanging from its mouth, denying everything: a single 1024×1024 JPEG meme image, bundled as `asset.jpg` and written byte-for-byte to `$MAKEFUN_OUTPUT_DIR/entry.png` (default `/output/entry.png`) by a pure-stdlib Python entrypoint that validates the JPEG magic bytes, the under-1-MiB size, and the exact dimensions parsed from the Start Of Frame segment before copying.
+A golden retriever sprawled on the sofa, caught mid-floss and denying everything. Pure-stdlib `main.py` validates the bundled 1024×1024 JPEG and copies it to the output directory as `entry.png`.
 
 ## Run it
 
