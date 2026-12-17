@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: MIT
 """Emit the entry image for the Deny Everything golden retriever bounty.
 
-Copies the bundled asset.jpg (1024x1024, caption "I was just flossing.")
-byte-for-byte to entry.png in $MAKEFUN_OUTPUT_DIR (default /output).
-Pure standard library, deterministic: the output is always exactly the
-asset's bytes.
+Copies the bundled asset.jpg byte-for-byte to entry.png in
+$MAKEFUN_OUTPUT_DIR (default /output). Pure standard library,
+deterministic: the output is always exactly the asset's bytes.
 """
 
 import os
