@@ -1,94 +1,138 @@
 #!/usr/bin/env python3
-"""Copy the bundled JPEG asset to the make.fun output directory as entry.png."""
+"""Deny-everything retriever entry.
+
+Copies the bundled ``asset.jpg`` (which sits beside this file) to
+``$MAKEFUN_OUTPUT_DIR/entry.png``.  The output directory defaults to
+``/output`` when the environment variable is not set.
+
+The asset is validated before it is copied: it must be a JPEG
+(magic bytes ``FF D8`` ... ``FF D9``), smaller than 1 MiB, and exactly
+1024x1024 pixels as declared in its Start Of Frame segment.  The file
+is written byte-for-byte, so repeated runs produce identical output.
+
+Pure standard library; no third-party dependencies.
+"""
 
 import os
 import shutil
+import struct
 import sys
 from pathlib import Path
 
-MAX_SIZE_BYTES = 1024 * 1024  # 1 MiB
-JPEG_MAGIC = b"\xff\xd8"
+EXPECTED_WIDTH = 1024
+EXPECTED_HEIGHT = 1024
+MAX_SIZE_BYTES = 1024 * 1024  # strictly less than 1 MiB
+
+# JPEG Start Of Frame markers that carry frame dimensions.
+# (Excludes DHT 0xC4, JPG 0xC8 and DAC 0xCC, which are not SOF markers.)
+SOF_MARKERS = {
+    0xC0, 0xC1, 0xC2, 0xC3,
+    0xC5, 0xC6, 0xC7,
+    0xC9, 0xCA, 0xCB,
+    0xCD, 0xCE, 0xCF,
+}
 
 
-def validate_jpeg_dimensions(path: Path, expected: int = 1024) -> None:
-    """Raise ValueError unless the JPEG SOF marker declares expected x expected."""
-    data = path.read_bytes()
-    if data[:2] != JPEG_MAGIC:
-        return  # main() reports the magic-byte error
-    sof_markers = {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
-                   0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
-    offset = 2
-    while offset + 1 < len(data):
-        if data[offset] != 0xFF:
-            raise ValueError(f"malformed JPEG: expected marker at offset {offset}")
-        while offset + 1 < len(data) and data[offset + 1] == 0xFF:
-            offset += 1  # skip padding bytes
-        if offset + 1 >= len(data):
-            break
-        marker = data[offset + 1]
-        if marker in (0xD9, 0xDA):  # EOI / SOS reached before any SOF
-            break
-        if marker == 0x01 or 0xD0 <= marker <= 0xD8:  # standalone, no length
-            offset += 2
+def jpeg_dimensions(data: bytes) -> tuple[int, int]:
+    """Return (width, height) parsed from the JPEG SOF segment."""
+    if len(data) < 4 or data[0] != 0xFF or data[1] != 0xD8:
+        raise ValueError("not a JPEG: missing FF D8 start-of-image marker")
+    if data[-2] != 0xFF or data[-1] != 0xD9:
+        raise ValueError("not a JPEG: missing FF D9 end-of-image marker")
+
+    pos = 2
+    while pos + 4 <= len(data):
+        # Markers are introduced by 0xFF; padding 0xFF bytes may repeat.
+        if data[pos] != 0xFF:
+            raise ValueError(f"corrupt JPEG: expected marker at offset {pos}")
+        marker = data[pos + 1]
+        while marker == 0xFF:  # skip fill bytes
+            pos += 1
+            if pos + 1 >= len(data):
+                raise ValueError("corrupt JPEG: truncated marker")
+            marker = data[pos + 1]
+        pos += 2
+
+        # Standalone markers carry no length field.
+        if marker in (0x01,) or 0xD0 <= marker <= 0xD9:
+            if marker == 0xD9:
+                break
             continue
-        if offset + 3 >= len(data):
+
+        if pos + 2 > len(data):
+            raise ValueError("corrupt JPEG: truncated segment length")
+        (segment_length,) = struct.unpack(">H", data[pos:pos + 2])
+        if segment_length < 2 or pos + segment_length > len(data):
+            raise ValueError("corrupt JPEG: segment length out of bounds")
+
+        if marker in SOF_MARKERS:
+            # Payload: precision (1), height (2), width (2), components (1)...
+            if segment_length < 7:
+                raise ValueError("corrupt JPEG: SOF segment too short")
+            height, width = struct.unpack(">HH", data[pos + 3:pos + 7])
+            return width, height
+
+        if marker == 0xDA:  # Start Of Scan: image data follows, no SOF seen.
             break
-        segment_length = int.from_bytes(data[offset + 2:offset + 4], "big")
-        if segment_length < 2:
-            raise ValueError(f"malformed JPEG: bad segment length at offset {offset}")
-        if marker in sof_markers:
-            if segment_length < 7 or offset + 2 + segment_length > len(data):
-                raise ValueError("malformed JPEG: truncated SOF segment")
-            height = int.from_bytes(data[offset + 5:offset + 7], "big")
-            width = int.from_bytes(data[offset + 7:offset + 9], "big")
-            if (width, height) != (expected, expected):
-                raise ValueError(
-                    f"asset is {width}x{height}, must be {expected}x{expected}"
-                )
-            return
-        offset += 2 + segment_length
-    raise ValueError("malformed JPEG: no SOF marker found")
+        pos += segment_length
+
+    raise ValueError("corrupt JPEG: no Start Of Frame segment found")
+
+
+def validate_asset(data: bytes) -> None:
+    """Raise ValueError unless *data* is a 1024x1024 JPEG under 1 MiB."""
+    if not data:
+        raise ValueError("asset is empty")
+    if len(data) >= MAX_SIZE_BYTES:
+        raise ValueError(
+            f"asset is {len(data)} bytes; it must be smaller than "
+            f"{MAX_SIZE_BYTES} bytes (1 MiB)"
+        )
+    width, height = jpeg_dimensions(data)
+    if (width, height) != (EXPECTED_WIDTH, EXPECTED_HEIGHT):
+        raise ValueError(
+            f"asset is {width}x{height}; expected "
+            f"{EXPECTED_WIDTH}x{EXPECTED_HEIGHT}"
+        )
 
 
 def main() -> int:
+    # Outputs must stay readable by whoever collects them afterwards.
     os.umask(0o022)
 
-    source = Path(__file__).resolve().parent / "asset.jpg"
-    if source.is_file():
-        try:
-            validate_jpeg_dimensions(source)
-        except ValueError as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 1
+    here = Path(__file__).resolve().parent
+    asset = here / "asset.jpg"
+    if not asset.is_file():
+        print(
+            f"error: bundled asset not found: {asset}\n"
+            "hint: asset.jpg must sit beside main.py in the repository root; "
+            "nothing was written.",
+            file=sys.stderr,
+        )
+        return 1
+
+    data = asset.read_bytes()
+    try:
+        validate_asset(data)
+    except ValueError as exc:
+        print(
+            f"error: invalid asset {asset}: {exc}\n"
+            f"hint: expected a JPEG smaller than 1 MiB at exactly "
+            f"{EXPECTED_WIDTH}x{EXPECTED_HEIGHT}; nothing was written.",
+            file=sys.stderr,
+        )
+        return 1
+
     output_dir = Path(os.environ.get("MAKEFUN_OUTPUT_DIR") or "/output")
+    output_dir.mkdir(parents=True, exist_ok=True)
     destination = output_dir / "entry.png"
 
-    if not source.is_file():
-        print(f"error: asset not found: {source}", file=sys.stderr)
-        return 1
-
-    size = source.stat().st_size
-    if size >= MAX_SIZE_BYTES:
-        print(
-            f"error: asset is {size} bytes, must be < 1 MiB ({MAX_SIZE_BYTES} bytes)",
-            file=sys.stderr,
-        )
-        return 1
-
-    with source.open("rb") as handle:
-        magic = handle.read(2)
-    if magic != JPEG_MAGIC:
-        print(
-            f"error: asset is not a JPEG (magic bytes {magic.hex()!r}, expected ffd8)",
-            file=sys.stderr,
-        )
-        return 1
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, destination)
+    # Byte-for-byte copy: the entry is the validated JPEG exactly as bundled.
+    shutil.copyfile(asset, destination)
     os.chmod(destination, 0o644)
 
-    print(f"wrote {destination} ({size} bytes)")
+    print(f"wrote {destination} ({len(data)} bytes, "
+          f"{EXPECTED_WIDTH}x{EXPECTED_HEIGHT} JPEG)")
     return 0
 
 
